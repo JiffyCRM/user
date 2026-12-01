@@ -11,7 +11,7 @@ func TestLoadFiles(t *testing.T) {
 		t.Fatalf("loadFiles() error = %v", err)
 	}
 
-	if want := []int64{1, 2, 3}; !reflect.DeepEqual(files.versions, want) {
+	if want := []int64{1, 2, 3, 4}; !reflect.DeepEqual(files.versions, want) {
 		t.Errorf("versions = %v, want %v", files.versions, want)
 	}
 	for _, version := range files.versions {

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,14 +94,14 @@ func TestUpsertUserEmptyNameFails(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestUpsertUserNameTruncated(t *testing.T) {
+func TestUpsertUserNameTooLongFails(t *testing.T) {
 	pool := setupTestDB(t)
 	defer pool.Close()
 	ctx := context.Background()
 
 	st := store.NewPostgres(pool)
 	internalID := uuid.New()
-	longName := string(make([]byte, 150)) // longer than 100 char limit
+	longName := strings.Repeat("a", 101) // longer than 100 character limit
 
 	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
 		InternalID: internalID,

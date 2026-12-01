@@ -16,7 +16,8 @@ callers. Dedicated DB. Identity-link existence check on upsert.
 
 **Migrations**: 001 creates the final profile-only schema. 002 is a retained
 no-op for databases that already applied the old Organization migration. 003
-adds `avatar_url` and `deleted_at`.
+adds `avatar_url` and `deleted_at`. 004 re-applies profile field
+constraints for databases that already ran earlier versions.
 
 **Layout**: Proto in `api/proto/`, generated stubs in `api/`, handlers in
 `internal/service/`, store in `internal/store/`, migrations embedded.

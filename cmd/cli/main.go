@@ -162,6 +162,9 @@ func deleteCmd() *cobra.Command {
 func printUser(u *userv1.User) {
 	fmt.Printf("internal_id: %s\n", u.InternalId)
 	fmt.Printf("name: %s\n", u.Name)
+	if u.AvatarUrl != "" {
+		fmt.Printf("avatar_url: %s\n", u.AvatarUrl)
+	}
 	if u.CreatedAt != nil {
 		fmt.Printf("created_at: %s\n", u.CreatedAt.AsTime().Format(time.RFC3339))
 	}
