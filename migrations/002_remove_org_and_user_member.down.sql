@@ -1,0 +1,1 @@
+-- Intentionally empty: version 002 no longer changes the schema.

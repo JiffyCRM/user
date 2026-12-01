@@ -6,12 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/JiffyCRM/user/internal/migrate"
-	"github.com/JiffyCRM/user/internal/store"
 )
 
 func setupTestDB(t *testing.T) *pgxpool.Pool {
@@ -79,16 +77,8 @@ func setupTestDB(t *testing.T) *pgxpool.Pool {
 func truncate(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
-		TRUNCATE user_member, user, organization CASCADE
+		TRUNCATE "user" CASCADE
 	`); err != nil {
 		t.Fatalf("truncate tables: %v", err)
-	}
-}
-
-func insertOrganization(ctx context.Context, pool *pgxpool.Pool, orgID uuid.UUID) {
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO organization (organization_id) VALUES ($1) ON CONFLICT (organization_id) DO NOTHING
-	`, orgID); err != nil {
-		panic(err)
 	}
 }

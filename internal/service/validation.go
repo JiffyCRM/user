@@ -3,6 +3,8 @@ package service
 import (
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -20,15 +22,25 @@ func parseUUIDField(field, raw string) (uuid.UUID, error) {
 }
 
 func normalizeRequiredName(field, raw string, maxLength int) (string, error) {
-	value := strings.TrimSpace(raw)
+	value, err := normalizeOptionalString(field, raw, maxLength)
+	if err != nil {
+		return "", err
+	}
 	if value == "" {
 		return "", fmt.Errorf("%s is required", field)
 	}
-	if len(value) > maxLength {
+	return value, nil
+}
+
+func normalizeOptionalString(field, raw string, maxLength int) (string, error) {
+	value := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(value) > maxLength {
 		return "", fmt.Errorf("%s must be at most %d characters", field, maxLength)
 	}
-	if strings.ContainsAny(value, "\r\n\t") {
-		return "", fmt.Errorf("%s must not contain control characters", field)
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("%s must not contain control characters", field)
+		}
 	}
 	return value, nil
 }

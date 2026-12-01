@@ -6,14 +6,20 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
-const defaultGRPCPort = 50053
+const (
+	defaultGRPCPort = 50053
+	defaultCacheTTL = 30 * time.Second
+)
 
 type Config struct {
-	DatabaseURL string
-	GRPCPort    int
-	LogLevel    slog.Level
+	DatabaseURL      string
+	GRPCPort         int
+	LogLevel         slog.Level
+	IdentityLinkAddr string
+	CacheTTL         time.Duration
 }
 
 func Load() (Config, error) {
@@ -36,18 +42,36 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	identityLinkAddr := strings.TrimSpace(os.Getenv("IDENTITY_LINK_ADDR"))
+	if identityLinkAddr == "" {
+		return Config{}, fmt.Errorf("IDENTITY_LINK_ADDR is required")
+	}
+
+	cacheTTL := defaultCacheTTL
+	if rawTTL := strings.TrimSpace(os.Getenv("USER_CACHE_TTL")); rawTTL != "" {
+		parsed, err := time.ParseDuration(rawTTL)
+		if err != nil || parsed < 0 {
+			return Config{}, fmt.Errorf("USER_CACHE_TTL must be a non-negative duration")
+		}
+		cacheTTL = parsed
+	}
+
 	return Config{
-		DatabaseURL: databaseURL,
-		GRPCPort:    port,
-		LogLevel:    level,
+		DatabaseURL:      databaseURL,
+		GRPCPort:         port,
+		LogLevel:         level,
+		IdentityLinkAddr: identityLinkAddr,
+		CacheTTL:         cacheTTL,
 	}, nil
 }
 
 func (c Config) String() string {
 	return fmt.Sprintf(
-		"Config{DatabaseURL:<redacted>, GRPCPort:%d, LogLevel:%s}",
+		"Config{DatabaseURL:<redacted>, GRPCPort:%d, LogLevel:%s, IdentityLinkAddr:%s, CacheTTL:%s}",
 		c.GRPCPort,
 		c.LogLevel,
+		c.IdentityLinkAddr,
+		c.CacheTTL,
 	)
 }
 

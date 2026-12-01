@@ -8,8 +8,17 @@
 - Go package: `github.com/JiffyCRM/user/api/user/v1`
 - Default port: `50053` (`GRPC_PORT`)
 - Reflection: enabled
-- Health: standard `grpc.health.v1.Health`, empty service name
+- Health: standard `grpc.health.v1.Health`, empty service name. The service
+  reports `NOT_SERVING` when Postgres or `identity-link` is unreachable.
 - Plaintext transport in v1; TLS/mTLS is not implemented
+
+## Security boundary
+
+`x-user-id` is self-asserted by the caller: the service does not verify a token,
+signature, or claim set. Do not expose `:50053` outside a trusted network.
+Deployments must put an authenticating gateway or private network in front of
+the service and ensure only that gateway can set the header. mTLS is deferred
+until a deployment requires it.
 
 ## Authentication metadata
 
@@ -34,8 +43,9 @@ All RPCs are unary. All timestamps are `google.protobuf.Timestamp` UTC values.
 
 | Field | Rules |
 | --- | --- |
-| `organization_id`, `internal_id`, `role_id` | Valid non-nil UUID |
-| user `name` | Trimmed, 1–100 chars, no control chars |
+| `internal_id` | Valid non-nil UUID |
+| user `name` | Trimmed, 1–100 characters, no control characters |
+| `avatar_url` | Optional; trimmed, at most 2048 characters, no control characters |
 
 Invalid inputs return `InvalidArgument`.
 
@@ -47,7 +57,10 @@ Invalid inputs return `InvalidArgument`.
 | `InvalidArgument` | Failed validation or malformed UUID |
 | `Unauthenticated` | Missing/invalid `x-user-id` |
 | `PermissionDenied` | Caller is not the subject of the request |
-| `NotFound` | User or user-member target not found |
+| `NotFound` | User not found, or internal_id unknown to identity-link |
+| `Aborted` | Concurrent modification conflict; retry the request |
+| `Unavailable` | `identity-link` could not be reached during `UpsertUser` |
+| `Internal` | Unexpected server/store error |
 
 ## RPC surface
 
@@ -55,41 +68,28 @@ Invalid inputs return `InvalidArgument`.
 
 - `rpc UpsertUser(UpsertUserRequest) returns (User)`
 - `rpc GetUser(GetUserRequest) returns (User)`
-- `rpc ListUsersByOrganization(ListUsersByOrganizationRequest) returns (ListUsersResponse)`
-- `rpc ListUserMembers(ListUserMembersRequest) returns (ListUserMembersResponse)`
-- `rpc CreateUserMember(CreateUserMemberRequest) returns (UserMember)`
-- `rpc DeleteUserMember(DeleteUserMemberRequest) returns (google.protobuf.Empty)`
+- `rpc DeleteUser(DeleteUserRequest) returns (google.protobuf.Empty)`
 
 `}`
 
 ### UpsertUser
 
 Create or update a user profile. `internal_id` must match the authenticated
-caller. Upserts the owning `organization` row idempotently.
+caller. The service verifies with `identity-link` that the user exists before
+writing the profile; an unreachable identity service returns `Unavailable`.
 
 ### GetUser
 
 Lookup a user profile by `internal_id`. Any authenticated caller may read any
 user profile; the service does not enforce organization boundaries on reads in
-v1.
+v1. Reads are served from a short-lived in-process cache (`USER_CACHE_TTL`,
+default 30s); writes and deletes invalidate the affected entry.
 
-### ListUsersByOrganization
+### DeleteUser
 
-List every user profile belonging to an organization.
-
-### ListUserMembers
-
-List the role assignments (`user_member` rows) for a user.
-
-### CreateUserMember
-
-Add a role assignment (`user_member` row) for a user. `internal_id` must match
-the authenticated caller — users manage only their own role assignments.
-
-### DeleteUserMember
-
-Remove a single role assignment. `internal_id` must match the authenticated
-caller.
+Soft-delete your own profile. `internal_id` must match the caller. Subsequent
+`GetUser` calls return `NotFound`; a later `UpsertUser` for the same
+`internal_id` restores the profile.
 
 ## Messages
 
@@ -99,26 +99,15 @@ caller.
 | --- | --- | --- |
 | `internal_id` | string | Opaque UUID from identity-link |
 | `name` | string | Profile display name |
-| `organization_id` | string | Owning organization UUID |
+| `avatar_url` | string | Optional avatar URL, empty when unset |
 | `created_at` | Timestamp | |
 | `updated_at` | Timestamp | |
 
-### UserMember
-
-| Field | Type | Notes |
-| --- | --- | --- |
-| `internal_id` | string | User UUID |
-| `role_id` | string | Role UUID |
-| `assigned_at` | Timestamp | Assignment time |
-
 ## Data ownership
 
-- Table `user`: `internal_id` (PK), `name`, `organization_id` (FK →
-  `organization`), timestamps.
-- Table `user_member`: `internal_id` (FK → `user`), `role_id`,
-  `assigned_at`, PK (`internal_id`, `role_id`).
-- Table `organization`: `organization_id` (PK), timestamps.
-- This service stores only `internal_id` + `name`. It never stores plaintext
-  email, provider subject, or other PII.
+- Table `user`: `internal_id` (PK), `name`, `avatar_url`, `deleted_at`, timestamps.
+- This service stores only profile fields plus the opaque `internal_id`. It
+  never stores plaintext email, provider subject, or other PII.
 - Emails and authentication remain in `identity-link`; this service only knows
   the opaque `internal_id`.
+- Organizations and role assignments are owned by the `membership` service.

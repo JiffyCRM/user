@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JiffyCRM/user/internal/config"
+	"github.com/JiffyCRM/user/internal/identitylink"
 	"github.com/JiffyCRM/user/internal/server"
 	"github.com/JiffyCRM/user/internal/service"
 	"github.com/JiffyCRM/user/internal/store"
@@ -56,8 +57,17 @@ func run() error {
 	}
 
 	st := store.NewPostgres(pool)
-	userService := service.New(st, logger)
-	grpcServer, healthServer := server.NewGRPCServer(userService, logger)
+
+	identities, err := identitylink.New(cfg.IdentityLinkAddr)
+	if err != nil {
+		return fmt.Errorf("create identity-link client: %w", err)
+	}
+	defer func() {
+		_ = identities.Close()
+	}()
+
+	userService := service.New(st, identities, logger, service.WithCache(cfg.CacheTTL))
+	grpcServer, healthServer, metrics := server.NewGRPCServer(userService, logger)
 
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.GRPCPort))
 	if err != nil {
@@ -66,7 +76,7 @@ func run() error {
 
 	healthCtx, cancelHealth := context.WithCancel(ctx)
 	defer cancelHealth()
-	go server.RunHealthLoop(healthCtx, pool, healthServer, logger, 5*time.Second)
+	go server.RunHealthLoop(healthCtx, pool, healthServer, identities, metrics, logger, 5*time.Second)
 
 	serveErr := make(chan error, 1)
 	go func() {
@@ -75,6 +85,7 @@ func run() error {
 
 	logger.Info("user gRPC server started",
 		"port", cfg.GRPCPort,
+		"identity_link_addr", cfg.IdentityLinkAddr,
 		"version", version.Version,
 	)
 

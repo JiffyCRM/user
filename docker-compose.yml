@@ -17,5 +17,44 @@ services:
       retries: 10
     restart: unless-stopped
 
+  identity-link:
+    image: jiffycrm/identity-link:latest
+    container_name: jiffycrm-identity-link-dev
+    ports:
+      - "127.0.0.1:50051:50051"
+    environment:
+      - DATABASE_URL=postgres://identity_link:identity_link@identity-link-postgres:5432/identity_link?sslmode=disable
+      - "EMAIL_HMAC_SECRET=${IDENTITY_LINK_HMAC_SECRET:?Set IDENTITY_LINK_HMAC_SECRET to at least 32 random bytes}"
+      - LOG_LEVEL=info
+    depends_on:
+      identity-link-postgres:
+        condition: service_healthy
+    networks:
+      - jiffy
+    restart: unless-stopped
+
+  identity-link-postgres:
+    image: postgres:16-alpine
+    container_name: jiffycrm-identity-link-postgres-dev
+    environment:
+      POSTGRES_USER: identity_link
+      POSTGRES_PASSWORD: identity_link
+      POSTGRES_DB: identity_link
+    volumes:
+      - identity_link_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity_link -d identity_link"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - jiffy
+    restart: unless-stopped
+
 volumes:
   user_pgdata:
+  identity_link_pgdata:
+
+networks:
+  jiffy:
+    name: jiffycrm-network

@@ -1,0 +1,4 @@
+-- Intentionally empty.
+-- Version 002 is retained for databases that already applied the old
+-- organization/user_member schema. The final profile-only schema is created
+-- directly by 001, so fresh installs do not create and then drop tables.

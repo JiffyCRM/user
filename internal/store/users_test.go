@@ -26,26 +26,22 @@ func TestUpsertUserAndGetUser(t *testing.T) {
 	ctx := context.Background()
 
 	st := store.NewPostgres(pool)
-	orgID := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c8")
 	internalID := mustUUID(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 
-	insertOrganization(ctx, pool, orgID)
-
 	user, err := st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID,
-		Name:           "Alice",
-		OrganizationID: orgID,
+		InternalID: internalID,
+		Name:       "Alice",
 	})
 	require.NoError(t, err)
 	require.Equal(t, internalID, user.InternalID)
 	require.Equal(t, "Alice", user.Name)
-	require.Equal(t, orgID, user.OrganizationID)
+	require.WithinDuration(t, time.Now(), user.CreatedAt, 5*time.Second)
+	require.WithinDuration(t, time.Now(), user.UpdatedAt, 5*time.Second)
 
 	got, err := st.GetUser(ctx, internalID)
 	require.NoError(t, err)
 	require.Equal(t, internalID, got.InternalID)
 	require.Equal(t, "Alice", got.Name)
-	require.Equal(t, orgID, got.OrganizationID)
 }
 
 func TestUpsertUserUpdatesExisting(t *testing.T) {
@@ -54,28 +50,22 @@ func TestUpsertUserUpdatesExisting(t *testing.T) {
 	ctx := context.Background()
 
 	st := store.NewPostgres(pool)
-	orgID := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c8")
-	orgID2 := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c9")
 	internalID := mustUUID(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 
-	insertOrganization(ctx, pool, orgID)
-	insertOrganization(ctx, pool, orgID2)
-
 	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID,
-		Name:           "Alice",
-		OrganizationID: orgID,
+		InternalID: internalID,
+		Name:       "Alice",
 	})
 	require.NoError(t, err)
 
 	user, err := st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID,
-		Name:           "Bob",
-		OrganizationID: orgID2,
+		InternalID: internalID,
+		Name:       "Bob",
 	})
 	require.NoError(t, err)
 	require.Equal(t, "Bob", user.Name)
-	require.Equal(t, orgID2, user.OrganizationID)
+	require.Equal(t, internalID, user.InternalID)
+	require.WithinDuration(t, time.Now(), user.UpdatedAt, 5*time.Second)
 }
 
 func TestGetUserNotFound(t *testing.T) {
@@ -88,120 +78,128 @@ func TestGetUserNotFound(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
-func TestListUsersByOrganization(t *testing.T) {
+func TestUpsertUserEmptyNameFails(t *testing.T) {
 	pool := setupTestDB(t)
 	defer pool.Close()
 	ctx := context.Background()
 
 	st := store.NewPostgres(pool)
-	orgID := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c8")
-	orgID2 := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c9")
-	internalID1 := mustUUID(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8")
-	internalID2 := mustUUID(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c9")
-
-	insertOrganization(ctx, pool, orgID)
-	insertOrganization(ctx, pool, orgID2)
+	internalID := uuid.New()
 
 	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID1,
-		Name:           "Alice",
-		OrganizationID: orgID,
+		InternalID: internalID,
+		Name:       "",
 	})
-	require.NoError(t, err)
-	_, err = st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID2,
-		Name:           "Bob",
-		OrganizationID: orgID,
-	})
-	require.NoError(t, err)
-	_, err = st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     uuid.New(),
-		Name:           "Carol",
-		OrganizationID: orgID2,
-	})
-	require.NoError(t, err)
-
-	users, err := st.ListUsersByOrganization(ctx, orgID)
-	require.NoError(t, err)
-	require.Len(t, users, 2)
-
-	users2, err := st.ListUsersByOrganization(ctx, orgID2)
-	require.NoError(t, err)
-	require.Len(t, users2, 1)
-}
-
-func TestCreateAndListUserMembers(t *testing.T) {
-	pool := setupTestDB(t)
-	defer pool.Close()
-	ctx := context.Background()
-
-	st := store.NewPostgres(pool)
-	orgID := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c8")
-	internalID := mustUUID(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8")
-	roleID := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c9")
-	roleID2 := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430ca")
-
-	insertOrganization(ctx, pool, orgID)
-	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID,
-		Name:           "Alice",
-		OrganizationID: orgID,
-	})
-	require.NoError(t, err)
-
-	member, err := st.CreateUserMember(ctx, internalID, roleID)
-	require.NoError(t, err)
-	require.Equal(t, internalID, member.InternalID)
-	require.Equal(t, roleID, member.RoleID)
-	require.NotZero(t, member.AssignedAt)
-
-	member2, err := st.CreateUserMember(ctx, internalID, roleID2)
-	require.NoError(t, err)
-	require.Equal(t, roleID2, member2.RoleID)
-
-	members, err := st.ListUserMembers(ctx, internalID)
-	require.NoError(t, err)
-	require.Len(t, members, 2)
-}
-
-func TestDeleteUserMember(t *testing.T) {
-	pool := setupTestDB(t)
-	defer pool.Close()
-	ctx := context.Background()
-
-	st := store.NewPostgres(pool)
-	orgID := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c8")
-	internalID := mustUUID(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8")
-	roleID := mustUUID(t, "6ba7b811-9dad-11d1-80b4-00c04fd430c9")
-
-	insertOrganization(ctx, pool, orgID)
-	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID,
-		Name:           "Alice",
-		OrganizationID: orgID,
-	})
-	require.NoError(t, err)
-	_, err = st.CreateUserMember(ctx, internalID, roleID)
-	require.NoError(t, err)
-
-	require.NoError(t, st.DeleteUserMember(ctx, internalID, roleID))
-
-	members, err := st.ListUserMembers(ctx, internalID)
-	require.NoError(t, err)
-	require.Empty(t, members)
-
-	err = st.DeleteUserMember(ctx, internalID, roleID)
-	require.ErrorIs(t, err, store.ErrNotFound)
-}
-
-func TestCreateUserMemberUserNotFound(t *testing.T) {
-	pool := setupTestDB(t)
-	defer pool.Close()
-	ctx := context.Background()
-
-	st := store.NewPostgres(pool)
-	_, err := st.CreateUserMember(ctx, uuid.New(), uuid.New())
 	require.Error(t, err)
+}
+
+func TestUpsertUserNameTruncated(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	st := store.NewPostgres(pool)
+	internalID := uuid.New()
+	longName := string(make([]byte, 150)) // longer than 100 char limit
+
+	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: internalID,
+		Name:       longName,
+	})
+	require.Error(t, err)
+}
+
+func TestConcurrentUpsertSameUser(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	st := store.NewPostgres(pool)
+	internalID := uuid.New()
+
+	done := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func(name string) {
+			_, err := st.UpsertUser(ctx, store.UpsertUserInput{
+				InternalID: internalID,
+				Name:       name,
+			})
+			done <- err
+		}(string(rune('A' + i)))
+	}
+
+	var results []error
+	for i := 0; i < 2; i++ {
+		results = append(results, <-done)
+	}
+
+	// Both should succeed (last writer wins), no data race
+	for _, err := range results {
+		require.NoError(t, err)
+	}
+
+	final, err := st.GetUser(ctx, internalID)
+	require.NoError(t, err)
+	require.NotEmpty(t, final.Name)
+}
+
+func TestMultipleUsersIndependent(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	st := store.NewPostgres(pool)
+
+	user1ID := uuid.New()
+	user2ID := uuid.New()
+
+	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: user1ID,
+		Name:       "User One",
+	})
+	require.NoError(t, err)
+
+	_, err = st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: user2ID,
+		Name:       "User Two",
+	})
+	require.NoError(t, err)
+
+	u1, err := st.GetUser(ctx, user1ID)
+	require.NoError(t, err)
+	require.Equal(t, "User One", u1.Name)
+
+	u2, err := st.GetUser(ctx, user2ID)
+	require.NoError(t, err)
+	require.Equal(t, "User Two", u2.Name)
+}
+
+func TestUpsertUserPreservesCreatedAtOnUpdate(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	st := store.NewPostgres(pool)
+	internalID := uuid.New()
+
+	first, err := st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: internalID,
+		Name:       "First",
+	})
+	require.NoError(t, err)
+	createdAt := first.CreatedAt
+
+	// Small delay to ensure updated_at changes
+	time.Sleep(10 * time.Millisecond)
+
+	second, err := st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: internalID,
+		Name:       "Second",
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, createdAt, second.CreatedAt)
+	require.True(t, second.UpdatedAt.After(first.UpdatedAt))
 }
 
 var _ = time.Time{}

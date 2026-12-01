@@ -1,3 +1,1 @@
-DROP TABLE IF EXISTS user_member;
-DROP TABLE IF EXISTS user;
-DROP TABLE IF EXISTS organization;
+DROP TABLE IF EXISTS "user";

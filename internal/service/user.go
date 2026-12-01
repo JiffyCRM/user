@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -12,18 +13,50 @@ import (
 
 	userv1 "github.com/JiffyCRM/user/api/user/v1"
 	"github.com/JiffyCRM/user/internal/auth"
+	"github.com/JiffyCRM/user/internal/identitylink"
 	"github.com/JiffyCRM/user/internal/store"
 )
+
+const maxAvatarURLLength = 2048
+
+// IdentityChecker verifies that an internal_id exists in identity-link.
+// Keeping this as an interface lets unit tests fake the downstream service.
+type IdentityChecker interface {
+	GetByUserID(ctx context.Context, userID uuid.UUID) error
+}
+
+type userCache interface {
+	Get(uuid.UUID) (store.User, bool)
+	Put(uuid.UUID, store.User)
+	Delete(uuid.UUID)
+}
 
 type UserService struct {
 	userv1.UnimplementedUserServiceServer
 
-	store  store.Store
-	logger *slog.Logger
+	store      store.Store
+	identities IdentityChecker
+	cache      userCache
+	logger     *slog.Logger
 }
 
-func New(st store.Store, logger *slog.Logger) *UserService {
-	return &UserService{store: st, logger: logger}
+type Option func(*UserService)
+
+// WithCache enables a TTL cache for GetUser. A non-positive TTL disables it.
+func WithCache(ttl time.Duration) Option {
+	return func(s *UserService) {
+		if ttl > 0 {
+			s.cache = NewUserCache(ttl)
+		}
+	}
+}
+
+func New(st store.Store, identities IdentityChecker, logger *slog.Logger, opts ...Option) *UserService {
+	svc := &UserService{store: st, identities: identities, logger: logger}
+	for _, opt := range opts {
+		opt(svc)
+	}
+	return svc
 }
 
 func currentUserID(ctx context.Context) (uuid.UUID, error) {
@@ -50,18 +83,29 @@ func (s *UserService) UpsertUser(ctx context.Context, req *userv1.UpsertUserRequ
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	organizationID, err := parseUUIDField("organization_id", req.GetOrganizationId())
+	avatarURL, err := normalizeOptionalString("avatar_url", req.GetAvatarUrl(), maxAvatarURLLength)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
+	// Verify the user exists in identity-link before creating/updating profile
+	if err := s.identities.GetByUserID(ctx, internalID); err != nil {
+		if errors.Is(err, identitylink.ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "user not found in identity service")
+		}
+		return nil, status.Error(codes.Unavailable, "identity service unavailable")
+	}
+
 	user, err := s.store.UpsertUser(ctx, store.UpsertUserInput{
-		InternalID:     internalID,
-		Name:           name,
-		OrganizationID: organizationID,
+		InternalID: internalID,
+		Name:       name,
+		AvatarURL:  avatarURL,
 	})
 	if err != nil {
 		return nil, s.mapStoreError("UpsertUser", err)
+	}
+	if s.cache != nil {
+		s.cache.Put(internalID, user)
 	}
 	return userToProto(user), nil
 }
@@ -75,46 +119,23 @@ func (s *UserService) GetUser(ctx context.Context, req *userv1.GetUserRequest) (
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
+	if s.cache != nil {
+		if user, ok := s.cache.Get(internalID); ok {
+			return userToProto(user), nil
+		}
+	}
+
 	user, err := s.store.GetUser(ctx, internalID)
 	if err != nil {
 		return nil, s.mapStoreError("GetUser", err)
 	}
+	if s.cache != nil {
+		s.cache.Put(internalID, user)
+	}
 	return userToProto(user), nil
 }
 
-func (s *UserService) ListUsersByOrganization(ctx context.Context, req *userv1.ListUsersByOrganizationRequest) (*userv1.ListUsersResponse, error) {
-	if _, err := currentUserID(ctx); err != nil {
-		return nil, err
-	}
-	organizationID, err := parseUUIDField("organization_id", req.GetOrganizationId())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-
-	users, err := s.store.ListUsersByOrganization(ctx, organizationID)
-	if err != nil {
-		return nil, s.mapStoreError("ListUsersByOrganization", err)
-	}
-	return &userv1.ListUsersResponse{Users: usersToProto(users)}, nil
-}
-
-func (s *UserService) ListUserMembers(ctx context.Context, req *userv1.ListUserMembersRequest) (*userv1.ListUserMembersResponse, error) {
-	if _, err := currentUserID(ctx); err != nil {
-		return nil, err
-	}
-	internalID, err := parseUUIDField("internal_id", req.GetInternalId())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-
-	members, err := s.store.ListUserMembers(ctx, internalID)
-	if err != nil {
-		return nil, s.mapStoreError("ListUserMembers", err)
-	}
-	return &userv1.ListUserMembersResponse{UserMembers: userMembersToProto(members)}, nil
-}
-
-func (s *UserService) CreateUserMember(ctx context.Context, req *userv1.CreateUserMemberRequest) (*userv1.UserMember, error) {
+func (s *UserService) DeleteUser(ctx context.Context, req *userv1.DeleteUserRequest) (*emptypb.Empty, error) {
 	callerID, err := currentUserID(ctx)
 	if err != nil {
 		return nil, err
@@ -124,42 +145,14 @@ func (s *UserService) CreateUserMember(ctx context.Context, req *userv1.CreateUs
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if internalID != callerID {
-		return nil, status.Error(codes.PermissionDenied, "you can only manage your own roles")
-	}
-	roleID, err := parseUUIDField("role_id", req.GetRoleId())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, status.Error(codes.PermissionDenied, "you can only delete your own profile")
 	}
 
-	member, err := s.store.CreateUserMember(ctx, internalID, roleID)
-	if err != nil {
-		return nil, s.mapStoreError("CreateUserMember", err)
+	if err := s.store.DeleteUser(ctx, internalID); err != nil {
+		return nil, s.mapStoreError("DeleteUser", err)
 	}
-	return userMemberToProto(member), nil
-}
-
-func (s *UserService) DeleteUserMember(ctx context.Context, req *userv1.DeleteUserMemberRequest) (*emptypb.Empty, error) {
-	callerID, err := currentUserID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	internalID, err := parseUUIDField("internal_id", req.GetInternalId())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	if internalID != callerID {
-		return nil, status.Error(codes.PermissionDenied, "you can only manage your own roles")
-	}
-	roleID, err := parseUUIDField("role_id", req.GetRoleId())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-
-	if err := s.store.DeleteUserMember(ctx, internalID, roleID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, status.Error(codes.NotFound, "user member not found")
-		}
-		return nil, s.mapStoreError("DeleteUserMember", err)
+	if s.cache != nil {
+		s.cache.Delete(internalID)
 	}
 	return &emptypb.Empty{}, nil
 }

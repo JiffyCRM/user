@@ -23,6 +23,7 @@ protoc \
   --go_opt=module=github.com/JiffyCRM/user \
   --go-grpc_out=. \
   --go-grpc_opt=module=github.com/JiffyCRM/user \
-  api/proto/user/v1/user.proto
+  api/proto/user/v1/user.proto \
+  api/proto/identity/v1/identity.proto
 
-echo "generated api/user/v1"
+echo "generated api/user/v1 and api/identity/v1"

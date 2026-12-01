@@ -25,9 +25,10 @@ func scanUser(row rowScanner) (User, error) {
 	if err := row.Scan(
 		&user.InternalID,
 		&user.Name,
-		&user.OrganizationID,
 		&user.CreatedAt,
 		&user.UpdatedAt,
+		&user.AvatarURL,
+		&user.DeletedAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrNotFound

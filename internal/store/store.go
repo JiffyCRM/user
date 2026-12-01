@@ -13,30 +13,19 @@ var (
 	ErrConflict = errors.New("concurrent modification conflict")
 )
 
-type Organization struct {
-	ID        uuid.UUID
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
 type User struct {
-	InternalID     uuid.UUID
-	Name           string
-	OrganizationID uuid.UUID
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-}
-
-type UserMember struct {
 	InternalID uuid.UUID
-	RoleID     uuid.UUID
-	AssignedAt time.Time
+	Name       string
+	AvatarURL  string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	DeletedAt  *time.Time
 }
 
 type UpsertUserInput struct {
-	InternalID     uuid.UUID
-	Name           string
-	OrganizationID uuid.UUID
+	InternalID uuid.UUID
+	Name       string
+	AvatarURL  string
 }
 
 type Store interface {
@@ -44,9 +33,5 @@ type Store interface {
 
 	UpsertUser(ctx context.Context, input UpsertUserInput) (User, error)
 	GetUser(ctx context.Context, internalID uuid.UUID) (User, error)
-	ListUsersByOrganization(ctx context.Context, organizationID uuid.UUID) ([]User, error)
-
-	ListUserMembers(ctx context.Context, internalID uuid.UUID) ([]UserMember, error)
-	CreateUserMember(ctx context.Context, internalID, roleID uuid.UUID) (UserMember, error)
-	DeleteUserMember(ctx context.Context, internalID, roleID uuid.UUID) error
+	DeleteUser(ctx context.Context, internalID uuid.UUID) error
 }
