@@ -175,6 +175,79 @@ func TestMultipleUsersIndependent(t *testing.T) {
 	require.Equal(t, "User Two", u2.Name)
 }
 
+func TestDeleteUserSoftDeletes(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	st := store.NewPostgres(pool)
+	internalID := uuid.New()
+
+	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: internalID,
+		Name:       "Alice",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, st.DeleteUser(ctx, internalID))
+
+	_, err = st.GetUser(ctx, internalID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	var deletedAt *time.Time
+	err = pool.QueryRow(ctx, `SELECT deleted_at FROM "user" WHERE internal_id = $1`, internalID).Scan(&deletedAt)
+	require.NoError(t, err)
+	require.NotNil(t, deletedAt)
+}
+
+func TestDeleteUserNotFound(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+
+	st := store.NewPostgres(pool)
+	require.ErrorIs(t, st.DeleteUser(context.Background(), uuid.New()), store.ErrNotFound)
+}
+
+func TestUpsertAfterDeleteRestoresProfile(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	st := store.NewPostgres(pool)
+	internalID := uuid.New()
+
+	_, err := st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: internalID,
+		Name:       "Alice",
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.DeleteUser(ctx, internalID))
+
+	restored, err := st.UpsertUser(ctx, store.UpsertUserInput{
+		InternalID: internalID,
+		Name:       "Alice Restored",
+	})
+	require.NoError(t, err)
+	require.Nil(t, restored.DeletedAt)
+
+	got, err := st.GetUser(ctx, internalID)
+	require.NoError(t, err)
+	require.Equal(t, "Alice Restored", got.Name)
+}
+
+func TestUpsertUserAvatarURLTooLongFails(t *testing.T) {
+	pool := setupTestDB(t)
+	defer pool.Close()
+
+	st := store.NewPostgres(pool)
+	_, err := st.UpsertUser(context.Background(), store.UpsertUserInput{
+		InternalID: uuid.New(),
+		Name:       "Alice",
+		AvatarURL:  "https://example.com/" + strings.Repeat("a", 2048),
+	})
+	require.Error(t, err)
+}
+
 func TestUpsertUserPreservesCreatedAtOnUpdate(t *testing.T) {
 	pool := setupTestDB(t)
 	defer pool.Close()
