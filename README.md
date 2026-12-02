@@ -1,11 +1,13 @@
 # user — JiffyCRM user microservice
 
-Go + gRPC + pgx service that owns user profiles (`internal_id` + `name`).
+Go + gRPC + pgx service that owns user profiles (`internal_id`, `name`,
+optional `avatar_url`) and soft deletes.
 
 ## Data ownership
 
-- Table `user`: `internal_id` (PK), `name`, timestamps.
-- Stores only opaque `internal_id` from `identity-link` + profile `name`; no plaintext email or PII.
+- Table `user`: `internal_id` (PK), `name`, `avatar_url`, `deleted_at`, timestamps.
+- Stores only opaque `internal_id` from `identity-link` plus profile fields; no plaintext email or PII.
+- `DeleteUser` is a soft delete; `GetUser` only returns active profiles.
 - Organizations and role assignments are owned by the `membership` service.
 
 ## Transport
