@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
 
   identity-link:
-    image: jiffycrm/identity-link:latest
+    image: jiffycrm/identity-link:v0.1.0
     container_name: jiffycrm-identity-link-dev
     ports:
       - "127.0.0.1:50051:50051"

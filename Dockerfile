@@ -20,12 +20,12 @@ RUN mkdir -p /out \
 
 FROM alpine:3.22
 
-RUN addgroup -S -g 65532 user \
-    && adduser -S -u 65532 -G user user
+RUN addgroup -S user \
+    && adduser -S -G user user
 
 COPY --from=build /out/user /usr/local/bin/user
 COPY --from=build /out/user-migrate /usr/local/bin/user-migrate
 
-USER 65532:65532
+USER user
 EXPOSE 50053
 ENTRYPOINT ["/usr/local/bin/user"]
