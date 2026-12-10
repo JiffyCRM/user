@@ -10,9 +10,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	identityv1 "github.com/JiffyCRM/user/api/identity/v1"
+	"github.com/JiffyCRM/user/internal/auth"
 )
 
 const requestTimeout = 5 * time.Second
@@ -40,9 +42,13 @@ func (c *Client) Close() error {
 }
 
 // GetByUserID verifies that an internal_id exists in identity-link.
+// identity-link requires x-user-id metadata on this RPC, so the caller's
+// identity is forwarded as outgoing metadata (incoming metadata is not
+// sent on outgoing calls automatically).
 func (c *Client) GetByUserID(ctx context.Context, userID uuid.UUID) error {
 	callCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
+	callCtx = metadata.NewOutgoingContext(callCtx, metadata.Pairs(auth.MetadataKey, userID.String()))
 
 	_, err := c.client.GetByUserID(callCtx, &identityv1.GetByUserIDRequest{UserId: userID.String()})
 	if err != nil {
